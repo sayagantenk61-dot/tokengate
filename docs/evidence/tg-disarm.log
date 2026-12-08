@@ -1,0 +1,7 @@
+[1796714039.819] watching | threshold=150000 metric=spend interval=2000ms hold=2000ms db=/home/container/.hermes/state.db
+[1796714039.821] target session=20261208_045901_876f10 agent_pid=47
+[1796714049.857] TRIGGER spend=1620920 >= threshold=150000 (in=1600000 out=13856 cache_r=2476864 cache_w=0 reason=7064 calls=337)
+[1796714049.867] RESET  token counters -> 0 (usage rows=8, session row=1)
+[1796714049.868] ARMED  gate armed for 1500ms — next terminal command will be suspended
+[1796714051.874] DISARM latch expired — no terminal command appeared
+[1796714075.256] shutdown signal received — exiting

@@ -3,6 +3,24 @@
 Semua tanggal adalah 2026-12-08 (panel ini, UTC). Format mengikuti
 [Keep a Changelog](https://keepachangelog.com/) kasual.
 
+## [Unreleased] — launcher: log duplikat & wrapper masuk repo
+
+Audit kebersihan lokal menemukan launcher menulis setiap baris log **dua kali**.
+
+### Fixed
+
+- `tokengatectl start` me-redirect `stdout+stderr` ke `tokengate.log.out`
+  sementara daemon sudah menulis baris yang sama ke `--log tokengate.log`.
+  Hasilnya dua file identik yang tumbuh tanpa rotasi. Sekarang `stdout`
+  dibuang (`/dev/null`) dan hanya `stderr` yang disimpan, di
+  `tokengate.log.err` — file kecil yang isinya cuma panic/crash.
+
+### Added
+
+- `scripts/tokengatectl` — launcher akhirnya ikut terversioning. Sebelumnya
+  hanya ada di `~/.local/bin/` sehingga perbaikan apa pun di situ tidak
+  pernah sampai ke repo.
+
 ## [0.2.0] — 2026-12-08 — latch + hardening pause
 
 Versi ini lahir dari audit "script dah jalan stabil?" — audit menemukan bahwa

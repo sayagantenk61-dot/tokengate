@@ -77,6 +77,9 @@ Binary sudah terpasang di `~/.cargo/bin/tokengate` (PATH sudah diarahkan).
 # build ulang dari source
 cd ~/tokengate && cargo build --release
 install -m 0755 target/release/tokengate ~/.cargo/bin/tokengate
+
+# launcher (start/stop/restart/status/log)
+install -m 0755 scripts/tokengatectl ~/.local/bin/tokengatectl
 ```
 
 ## Pakai

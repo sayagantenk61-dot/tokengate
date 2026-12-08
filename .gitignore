@@ -8,3 +8,6 @@
 
 # local scratch
 *.log
+
+# kecuali bukti log yang sengaja diarsipkan di repo
+!docs/evidence/*.log

@@ -25,7 +25,7 @@ tokengate selftest           # uji pause/resume di proses dummy
 | Binary | `~/.cargo/bin/tokengate` |
 | Launcher | `~/.local/bin/tokengatectl` |
 | Log | `~/.hermes/logs/tokengate.log` |
-| Log stderr daemon | `~/.hermes/logs/tokengate.log.out` |
+| Log stderr daemon (panic) | `~/.hermes/logs/tokengate.log.err` |
 | PID file | `~/.hermes/runtime/tokengate.pid` |
 | DB counter | `~/.hermes/state.db` |
 | Source | `~/tokengate` |
@@ -112,7 +112,7 @@ ber-status `T`.
 ### `tokengatectl start` gagal
 
 ```bash
-cat ~/.hermes/logs/tokengate.log.out   # stderr daemon
+cat ~/.hermes/logs/tokengate.log.err   # stderr daemon (panic / crash)
 ```
 
 Penyebab umum: binary belum ada (`cargo build --release` + `install`), atau
