@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "recipe": {
+    "name": "tokengate",
+    "kind": "rust-cli",
+    "build": ["cargo build --release"],
+    "test": ["cargo test --release"],
+    "start": null,
+    "port": null,
+    "readinessPath": "/",
+    "evidence": [
+      "cargo clippy --release --all-targets",
+      "cargo fmt -- --check",
+      "python3 tests/test_production_topology.py"
+    ]
+  },
+  "updatedAt": "2026-12-08T00:00:00Z"
+}

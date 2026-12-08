@@ -1,0 +1,10 @@
+# build artifacts
+/target/
+
+# editor / OS noise
+*.swp
+*~
+.DS_Store
+
+# local scratch
+*.log

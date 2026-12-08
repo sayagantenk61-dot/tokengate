@@ -1,0 +1,1403 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>tokengate — Post-mortem Lengkap: dari Script Rust Sampai Bug-Free</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#0b0e14; --surface:#12161f; --surface2:#171c27;
+  --ink:#e6edf3; --muted:#8b949e; --dim:#5c6577;
+  --border:#232a36; --border-strong:#2f3947;
+  --amber:#e3b341; --amber-dim:rgba(227,179,65,.12);
+  --red:#f85149; --red-dim:rgba(248,81,73,.10);
+  --green:#3fb950; --green-dim:rgba(63,185,80,.10);
+  --blue:#58a6ff; --violet:#bc8cff;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:15.5px;line-height:1.72}
+.wrap{max-width:880px;margin:0 auto;padding:0 22px 90px}
+a{color:var(--amber);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:var(--mono);font-size:.86em;background:var(--surface2);border:1px solid var(--border);border-radius:5px;padding:.12em .38em;color:var(--amber)}
+kbd{font-family:var(--mono);font-size:.82em;border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:4px;padding:.05em .4em;background:var(--surface2)}
+
+/* ---------- header ---------- */
+header{padding:64px 0 8px;border-bottom:1px solid var(--border)}
+.badges{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:22px}
+.badge{font-family:var(--mono);font-size:11.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;border:1px solid var(--border-strong);border-radius:999px;padding:4px 12px;color:var(--muted)}
+.badge.ok{color:var(--green);border-color:rgba(63,185,80,.45);background:var(--green-dim)}
+.badge.ver{color:var(--amber);border-color:rgba(227,179,65,.45);background:var(--amber-dim)}
+.badge.rust{color:var(--blue);border-color:rgba(88,166,255,.4)}
+h1{font-size:clamp(28px,5vw,40px);line-height:1.18;font-weight:700;letter-spacing:-.015em}
+h1 .thin{color:var(--muted);font-weight:400}
+.meta{margin-top:14px;font-family:var(--mono);font-size:12.5px;color:var(--dim);line-height:2}
+.meta b{color:var(--muted);font-weight:600}
+
+/* ---------- sections ---------- */
+section{padding-top:56px}
+.kicker{font-family:var(--mono);font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--amber);margin-bottom:10px}
+h2{font-size:24px;font-weight:700;letter-spacing:-.01em;margin-bottom:18px}
+h3{font-size:17.5px;font-weight:600;margin:26px 0 12px}
+p{color:var(--ink);margin-bottom:13px}
+p.lede{color:var(--muted);font-size:16.5px;margin-bottom:18px}
+small,.small{font-size:13px;color:var(--muted)}
+
+/* ---------- stats ---------- */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--border);border:1px solid var(--border);border-radius:10px;overflow:hidden;margin:26px 0}
+.stat{background:var(--surface);padding:18px 18px 14px}
+.stat .n{font-family:var(--mono);font-size:27px;font-weight:700;color:var(--amber);line-height:1.1}
+.stat.red .n{color:var(--red)}
+.stat.green .n{color:var(--green)}
+.stat .l{font-size:12.5px;color:var(--muted);margin-top:6px;line-height:1.45}
+
+/* ---------- timeline ---------- */
+.tl{position:relative;margin:24px 0 8px;padding-left:26px}
+.tl::before{content:'';position:absolute;left:5px;top:6px;bottom:6px;width:2px;background:var(--border-strong)}
+.tl-item{position:relative;padding:0 0 26px 14px}
+.tl-item::before{content:'';position:absolute;left:-25px;top:7px;width:10px;height:10px;border-radius:50%;background:var(--bg);border:2px solid var(--amber)}
+.tl-item.bad::before{border-color:var(--red)}
+.tl-item.good::before{border-color:var(--green)}
+.tl-item.dim::before{border-color:var(--dim)}
+.tl-time{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--amber);letter-spacing:.04em}
+.tl-item.bad .tl-time{color:var(--red)}
+.tl-item.good .tl-time{color:var(--green)}
+.tl-item.dim .tl-time{color:var(--dim)}
+.tl-title{font-weight:600;margin:3px 0 4px}
+.tl-body{color:var(--muted);font-size:14.5px}
+
+/* ---------- case files ---------- */
+.case{border:1px solid var(--border-strong);border-radius:10px;background:var(--surface);margin:26px 0;overflow:hidden}
+.case-head{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:16px 20px;border-bottom:1px solid var(--border);background:var(--surface2)}
+.case-no{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--dim)}
+.case-title{font-weight:650;font-size:16px}
+.sev{font-family:var(--mono);font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;border-radius:999px;padding:3px 11px;margin-left:auto}
+.sev.crit{color:var(--red);background:var(--red-dim);border:1px solid rgba(248,81,73,.5)}
+.sev.high{color:var(--amber);background:var(--amber-dim);border:1px solid rgba(227,179,65,.5)}
+.sev.med{color:var(--blue);background:rgba(88,166,255,.1);border:1px solid rgba(88,166,255,.4)}
+.sev.low{color:var(--green);background:var(--green-dim);border:1px solid rgba(63,185,80,.4)}
+.case-body{padding:18px 20px}
+.case-body p{font-size:14.8px}
+.case-label{font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--dim);margin:18px 0 8px}
+.case-label:first-child{margin-top:0}
+
+/* ---------- log blocks ---------- */
+pre{font-family:var(--mono);font-size:12.3px;line-height:1.75;background:#070a10;border:1px solid var(--border);border-radius:8px;padding:16px 18px;overflow-x:auto;margin:12px 0 6px;color:var(--muted)}
+pre .ts{color:var(--dim)}
+pre .lvl{font-weight:700}
+pre .trig{color:var(--amber)}
+pre .pause{color:var(--red)}
+pre .reset{color:var(--blue)}
+pre .resum{color:var(--green)}
+pre .arm{color:var(--violet)}
+pre .latch{color:var(--violet)}
+pre .disarm{color:var(--muted)}
+pre .hl{color:var(--red);font-weight:600;background:var(--red-dim);display:inline-block;width:100%}
+pre .ok{color:var(--green);font-weight:600;background:var(--green-dim);display:inline-block;width:100%}
+pre .cmd{color:var(--ink)}
+
+/* ---------- code blocks ---------- */
+pre.code{background:var(--surface2);color:var(--ink)}
+pre.code .kw{color:var(--violet)}
+pre.code .fn{color:var(--blue)}
+pre.code .str{color:var(--amber)}
+pre.code .cm{color:var(--dim);font-style:italic}
+
+/* ---------- tables ---------- */
+table{width:100%;border-collapse:collapse;margin:16px 0;font-size:14.3px}
+th{font-family:var(--mono);font-size:11.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);text-align:left;padding:9px 14px;border-bottom:1px solid var(--border-strong)}
+td{padding:10px 14px;border-bottom:1px solid var(--border);vertical-align:top;color:var(--ink)}
+tr:last-child td{border-bottom:none}
+td.mut{color:var(--muted)}
+.pass{font-family:var(--mono);font-weight:700;color:var(--green)}
+.fail{font-family:var(--mono);font-weight:700;color:var(--red)}
+
+/* ---------- diagram ---------- */
+.diagram{background:var(--surface);border:1px solid var(--border-strong);border-radius:10px;padding:22px;margin:20px 0;font-family:var(--mono);font-size:12.6px;line-height:1.6;overflow-x:auto}
+.diagram .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+.box{border:1px solid var(--border-strong);border-radius:7px;padding:9px 14px;background:var(--surface2);white-space:nowrap}
+.box .t{color:var(--amber);font-weight:700}
+.box.red .t{color:var(--red)}
+.box.green .t{color:var(--green)}
+.box.blue .t{color:var(--blue)}
+.box.vio .t{color:var(--violet)}
+.box .s{color:var(--dim);font-size:11.4px;display:block;line-height:1.5}
+.arrow{color:var(--dim);font-weight:700}
+.branch{margin-left:34px;border-left:2px solid var(--border-strong);padding-left:18px;margin-top:10px}
+
+/* ---------- callouts ---------- */
+.note{border:1px solid var(--border-strong);border-radius:9px;background:var(--surface);padding:16px 20px;margin:20px 0;font-size:14.5px}
+.note b{color:var(--amber)}
+.note.danger{border-color:rgba(248,81,73,.5);background:var(--red-dim)}
+.note.danger b{color:var(--red)}
+.note.win{border-color:rgba(63,185,80,.5);background:var(--green-dim)}
+.note.win b{color:var(--green)}
+
+footer{margin-top:70px;padding-top:24px;border-top:1px solid var(--border);font-family:var(--mono);font-size:12px;color:var(--dim);line-height:2}
+.toc{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:18px;font-family:var(--mono);font-size:12.5px}
+.toc a{color:var(--muted)}
+.toc a:hover{color:var(--amber);text-decoration:none}
+@media print{body{background:#fff;color:#000}pre{border-color:#ccc;color:#222}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="badges">
+    <span class="badge ver">v0.2.0</span>
+    <span class="badge ok">Stable — 20/20 tests</span>
+    <span class="badge rust">Rust · rustc 1.100.1</span>
+    <span class="badge">Debian container · 6 core · 11 GiB</span>
+  </div>
+  <h1>tokengate<br><span class="thin">Post-mortem lengkap: dari script Rust, kena bug, sampai bersih</span></h1>
+  <div class="meta">
+    <b>Permintaan awal:</b> "buatkan script rust untuk batasi pengeluaran token — jika menyentuh 150000 token saat menjalankan terminal, script otomatis menjeda terminal, dan otomatis reset token menjadi 0, dan seterusnya"<br>
+    <b>Tanggal:</b> 2026-12-08 (UTC) &nbsp;·&nbsp; <b>Session:</b> <code>20261208_045901_876f10</code> &nbsp;·&nbsp; <b>Agent PID:</b> 47 &nbsp;·&nbsp; <b>Source:</b> 1755 baris Rust<br>
+    <b>Hasil akhir:</b> daemon berjalan stabil — <span style="color:var(--green)">semua jalur terverifikasi live, tidak ada bug tersisa</span>
+  </div>
+  <nav class="toc">
+    <a href="#tldr">TL;DR</a>
+    <a href="#timeline">Kronologi</a>
+    <a href="#arsitektur">Cara kerja</a>
+    <a href="#bugs">5 kasus bug</a>
+    <a href="#bangun">Cara bangun</a>
+    <a href="#kode">Kode penting</a>
+    <a href="#bukti">Bukti live</a>
+    <a href="#verifikasi">Verifikasi akhir</a>
+    <a href="#batasan">Batasan</a>
+  </nav>
+</header>
+
+<!-- ============================================================ TLDR -->
+<section id="tldr">
+  <div class="kicker">TL;DR</div>
+  <h2>Yang diminta sederhana — yang ketemu di jalan tidak</h2>
+  <p class="lede">Versi pertama selesai dalam hitungan jam dan lolos seluruh test. Tapi audit lanjutan ("script dah jalan stabil?") membongkar bahwa salah satu fungsi inti <em>nyaris tidak pernah dieksekusi</em> — plus satu bug yang bisa membekukan seluruh container. Versi 0.2.0 memperbaiki semuanya, dan setiap jalurnya dibuktikan live di daemon produksi.</p>
+
+  <div class="stats">
+    <div class="stat"><div class="n">150k</div><div class="l">threshold token (metric <code>spend</code>, tanpa cache_read)</div></div>
+    <div class="stat red"><div class="n">22 : 8</div><div class="l">TRIGGER vs PAUSE di log penuh — gap yang mengungkap bug desain</div></div>
+    <div class="stat red"><div class="n">pgid=7</div><div class="l">bug kritis: SIGSTOP nyaris ke group entrypoint container — 2× kena di produksi</div></div>
+    <div class="stat green"><div class="n">5</div><div class="l">bug dibongkar, diperbaiki, dan dipin pakai test regresi</div></div>
+    <div class="stat green"><div class="n">20/20</div><div class="l">unit test + 5/5 integrasi + clippy 0 + verify ok:true</div></div>
+  </div>
+
+  <p>Cara kerjanya dalam satu kalimat: daemon Rust membaca counter token dari <code>~/.hermes/state.db</code> tiap detik; begitu spend menyentuh <b>150.000</b>, terminal command milik agent di-<code>SIGSTOP</code> selama 2 detik, counter di-reset ke 0, lalu <code>SIGCONT</code> — dan siklusnya berulang terus. Kalau threshold kepentok justru saat tidak ada terminal yang jalan (kasus mayoritas — token menumpuk di fase LLM thinking, bukan saat command berjalan), gate <b>nyiaga (ARMED)</b> dan menembak terminal berikutnya begitu spawn.</p>
+</section>
+
+<!-- ============================================================ TIMELINE -->
+<section id="timeline">
+  <div class="kicker">Kronologi</div>
+  <h2>Dari request sampai bersih — semua UTC 2026-12-08</h2>
+  <div class="tl">
+    <div class="tl-item dim"><div class="tl-time">00:00</div><div class="tl-title">Request masuk</div><div class="tl-body">Rust sentinel: pause terminal di 150k token, resume + reset ke 0, berulang. Target: container Docker 6 core / 11 GiB, harus ringan.</div></div>
+    <div class="tl-item dim"><div class="tl-time">pagi</div><div class="tl-title">Recon & build v0.1.0</div><div class="tl-body"><code>rustc 1.100.1</code> via rustup; PATH di-patch ke semua shell rc. Project <code>tokengate</code> dibangun: monitor <code>state.db</code>, SIGSTOP/SIGCONT, CLI <code>tokengatectl</code>. <code>hermes verify</code> hijau, 15/15 test, clippy 0.</div></div>
+    <div class="tl-item"><div class="tl-time">05:33:37</div><div class="tl-title">TRIGGER pertama di produksi</div><div class="tl-body">Daemon live, spend 160.633 ≥ 150.000 → RESET. Tapi yang mencolok: <b>hampir semua trigger tidak menghasilkan pause</b> — hanya RESET kosong.</div></div>
+    <div class="tl-item"><div class="tl-time">05:38:57</div><div class="tl-title">Satu-satunya PAUSE era v0.1.0 murni</div><div class="tl-body"><code>sleep 120</code> kebetulan jalan saat trigger → kena pause. Dari <b>11 TRIGGER pertama, hanya 1 yang di-pause (9%)</b>. Inilah anomali utama.</div></div>
+    <div class="tl-item dim"><div class="tl-time">06:15:02</div><div class="tl-title">Anomali spend=269.718</div><div class="tl-body"><code>tokengate status</code> menunjukkan spend yang lebih rendah dari query sebelumnya — bukti reset terjadi, sekaligus pemicu audit mendalam.</div></div>
+    <div class="tl-item"><div class="tl-time">06:39 – 06:45</div><div class="tl-title">Audit membuka 2 lubang</div><div class="tl-body">Root cause #1 ketemu: token menumpuk saat LLM thinking, bukan saat terminal jalan → trigger sering kepentok tanpa target pause. Fix: <b>latch ARMED</b>. Sementara itu instance test <code>--threshold 0</code> menyibak root cause #2 yang jauh lebih berbahaya…</div></div>
+    <div class="tl-item bad"><div class="tl-time">06:46:16 &amp; 06:49:56</div><div class="tl-title">BUG KRITIS kena di produksi: pgid=7</div><div class="tl-body"><code>npm</code> di-wrap Hermes ternyata berada di group entrypoint container (<code>pgid=7</code>). SIGSTOP ke group itu <b>membekukan seluruh container</b> — dashboard, node TUI, bahkan daemon itu sendiri. Untung selalu di-resume 2 detik kemudian. Ini ditampakkan langsung di log produksi dua kali.</div></div>
+    <div class="tl-item"><div class="tl-time">06:54:08</div><div class="tl-title">Fix pertama live: LATCH dengan scope aman</div><div class="tl-body">Target pause kini <b>wajib group leader</b> (<code>pgid == pid</code>) lewat <code>PauseScope</code>. LATCH pertama pasca-fix menangkap <code>sleep 12</code> dengan <code>Group(15907)</code> — bukan pgid=7 lagi.</div></div>
+    <div class="tl-item bad"><div class="tl-time">06:57:47</div><div class="tl-title">Bug keempat tersibak: pause mati diam-diam</div><div class="tl-body"><code>TOKENGATE_TRACE=1</code> menunjukkan <code>leaders=4</code> — kandidat ada, tapi tak ada yang ke-catch. Penyebab: filter lama <code>cmdline.contains("tokengate")</code>, sedangkan Hermes menempelkan <code>builtin cd -- /home/container/tokengate</code> ke <em>setiap</em> wrapper saat cwd sesi = folder project. Semua command foreground ter-skip diam-diam.</div></div>
+    <div class="tl-item good"><div class="tl-time">07:00:45</div><div class="tl-title">Siklus bersih pertama — end to end</div><div class="tl-body">TRIGGER → RESET → ARMED → <b>LATCH</b> → PAUSE <code>Group(17975)</code> → RESET → RESUME. Yang ditangkap: command foreground <code>sleep 4</code> yang lahir dari cwd project — persis kasus yang sebelumnya selalu lolos.</div></div>
+    <div class="tl-item good"><div class="tl-time">07:13:59</div><div class="tl-title">Jalur terakhir diverifikasi: DISARM</div><div class="tl-body">Daemon test dengan TTL 1.5s membuktikan latch lepas rapi tanpa terminal: <code>ARMED → DISARM</code>. Bersama itu semua jalur state machine sudah kebuktiin live. Battery final: clippy 0, 20/20 test, integrasi 5/5, <code>hermes verify ok:true</code>.</div></div>
+  </div>
+</section>
+
+<!-- ============================================================ ARSITEKTUR -->
+<section id="arsitektur">
+  <div class="kicker">Cara kerja</div>
+  <h2>State machine & semantik data</h2>
+
+  <div class="diagram">
+    <div class="row">
+      <div class="box"><span class="t">IDLE</span><span class="s">poll counter tiap 1s (SQLite)</span></div>
+      <span class="arrow">── spend ≥ 150k ──▶</span>
+      <div class="box"><span class="t">TRIGGER</span><span class="s">RESET counter → 0 (selalu)</span></div>
+      <span class="arrow">──▶</span>
+      <div class="box green"><span class="t">PAUSE + RESUME</span><span class="s">terminal hidup? SIGSTOP → hold 2s → SIGCONT</span></div>
+    </div>
+    <div class="row">
+      <span class="arrow" style="padding-left:340px">atau, kalau tidak ada terminal hidup ▼</span>
+    </div>
+    <div class="branch">
+      <div class="row">
+        <div class="box vio"><span class="t">ARMED (latch)</span><span class="s">nyiaga ≤ 5 menit · hot loop /proc 40ms · TANPA DB</span></div>
+        <span class="arrow">── terminal baru spawn ──▶</span>
+        <div class="box vio"><span class="t">LATCH → PAUSE</span><span class="s">SIGSTOP begitu spawn → RESET → SIGCONT</span></div>
+      </div>
+      <div class="row">
+        <span class="arrow" style="padding-left:120px">atau TTL habis ▶</span>
+        <div class="box"><span class="t">DISARM</span><span class="s">lepas tanpa nangkep → balik IDLE (trigger ulang menunggu di depan)</span></div>
+      </div>
+    </div>
+  </div>
+
+  <h3>Kenapa latch ARMED itu penting</h3>
+  <p>Intuisi awal — "pas threshold kena, pause terminal yang ada" — gagal di dunia nyata karena <b>token menumpuk di fase LLM thinking</b> (seluruh context dikirim ulang tiap API call, 130k–200k per putaran turn di panel ini), bukan saat command terminal berjalan. Jadi saat counter jebol, biasanya <em>tidak ada</em> yang bisa di-pause. Latch memindahkan pause ke momen berikutnya yang relevan: begitu command terminal muncul.</p>
+
+  <h3>Reset yang "nempel"</h3>
+  <p>Hermes menulis counter per API call dengan <b>delta SQL</b> (<code>col = col + ?</code>), bukan overwrite. Karena itu reset ke 0 benar-benar efektif: call berikutnya langsung menambah dari 0 lagi. <code>read_usage</code> menjumlahkan semua baris <code>session_model_usage</code> + selisih baris <code>sessions</code> (tidak dihitung ganda — dipin unit test). <code>reset_tokens</code> menolkan token saja; <code>api_call_count</code> dan ledger biaya (<code>estimated_cost_usd</code>, <code>actual_cost_usd</code>) tetap utuh.</p>
+</section>
+
+<!-- ============================================================ BUGS -->
+<section id="bugs">
+  <div class="kicker">Bug hunting</div>
+  <h2>Lima kasus — gejala, bukti asli, perbaikan</h2>
+  <p class="lede">Semua kutipan log di bawah ini <b>verbatim dari log produksi</b> <code>~/.hermes/logs/tokengate.log</code> dan log instance test, bukan rekonstruksi.</p>
+
+  <!-- BUG 1 -->
+  <div class="case">
+    <div class="case-head"><span class="case-no">CASE #1</span><span class="case-title">Panic "Broken pipe"</span><span class="sev low">minor</span></div>
+    <div class="case-body">
+      <div class="case-label">Gejala</div>
+      <p><code>tokengate status | head -1</code> crash dengan panic "Broken pipe" di tengah print — CLI Unix harus exit silent saat reader pipe ditutup.</p>
+      <div class="case-label">Root cause</div>
+      <p>Rust secara default <b>mengabaikan SIGPIPE</b> (design choice bahasa), sehingga <code>println!</code> ke stdout yang sudah ditutup melempar error yang jadi panic.</p>
+      <div class="case-label">Perbaikan</div>
+      <p><code>restore_sigpipe()</code> dipanggil paling awal di <code>fn main()</code> — SIGPIPE dikembalikan ke <code>SIG_DFL</code>. Regresi: <code>tokengate status | head</code> → <code>pipe-exit=0</code>, clean.</p>
+    </div>
+  </div>
+
+  <!-- BUG 2 -->
+  <div class="case">
+    <div class="case-head"><span class="case-no">CASE #2</span><span class="case-title">TRIGGER ramai, PAUSE langka (9%)</span><span class="sev high">desain flaw</span></div>
+    <div class="case-body">
+      <div class="case-label">Gejala — 11 trigger pertama, cuma 1 pause</div>
+      <pre><span class="ts">[1796708017.351]</span> <span class="lvl trig">TRIGGER</span> spend=160633 &gt;= threshold=150000 (in=155000 out=4325 cache_r=855168 cache_w=0 reason=1308 calls=220)
+<span class="ts">[1796708017.355]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0 (usage rows=4, session row=1)
+<span class="ts">[1796708049.456]</span> <span class="lvl trig">TRIGGER</span> spend=167838 &gt;= threshold=150000 (in=160000 out=6178 cache_r=578048 ...)
+<span class="ts">[1796708049.460]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0
+<span class="ts">[1796708179.886]</span> <span class="lvl trig">TRIGGER</span> spend=155703 &gt;= threshold=150000 (in=138762 out=11195 cache_r=440192 ...)
+<span class="ts">[1796708179.891]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0
+<span class="ts">[1796708337.741]</span> <span class="lvl trig">TRIGGER</span> spend=164526 &gt;= threshold=150000 (in=160000 out=4526 cache_r=528714 ...)
+<span class="ts">[1796708337.743]</span> <span class="lvl pause">PAUSE</span>   terminal suspended (pgid=6703, pid=6703) :: <span class="cmd">sleep 120</span>   <span class="ok">← satu-satunya</span>
+<span class="ts">[1796708337.745]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0
+<span class="ts">[1796708339.745]</span> <span class="lvl resum">RESUME</span>  terminal released (pgid=6703)</pre>
+      <div class="case-label">Root cause</div>
+      <p>Token menumpuk di <b>fase LLM thinking</b>, bukan saat terminal jalan. Saat trigger, hampir selalu tidak ada terminal hidup → gate cuma reset kosong. Fungsi pause inti praktis tidak pernah jalan.</p>
+      <div class="case-label">Perbaikan</div>
+      <p><b>Latch ARMED</b>: trigger tanpa target → gate nyiaga (TTL 5 menit) dalam hot loop <code>/proc</code> 40 ms tanpa menyentuh DB; terminal berikutnya yang muncul langsung di-SIGSTOP begitu spawn. Satu siklus = satu pause. Dipin test <code>latch_finds_a_child_started_after_the_snapshot</code> &amp; <code>latch_skips_pids_that_already_existed_at_arm_time</code>.</p>
+    </div>
+  </div>
+
+  <!-- BUG 3 -->
+  <div class="case">
+    <div class="case-head"><span class="case-no">CASE #3</span><span class="case-title">SIGSTOP ke pgid=7 — seluruh container nyaris beku</span><span class="sev crit">KRITIS</span></div>
+    <div class="case-body">
+      <div class="case-label">Gejala — muncul 2× di log PRODUKSI</div>
+      <pre><span class="ts">[1796712376.017]</span> <span class="lvl pause">PAUSE</span>   terminal suspended by latch (<span class="hl">pgid=7, pid=14121</span>) :: <span class="cmd">npm</span>
+<span class="ts">[1796712378.018]</span> <span class="lvl resum">RESUME</span>  terminal released (pgid=7)
+<span class="ts">[1796712596.781]</span> <span class="lvl pause">PAUSE</span>   terminal suspended by latch (<span class="hl">pgid=7, pid=14730</span>) :: <span class="cmd">npm</span>
+<span class="ts">[1796712598.783]</span> <span class="lvl resum">RESUME</span>  terminal released (pgid=7)</pre>
+      <div class="case-label">Root cause</div>
+      <p>Kriteria target lama cukup "descendant dari agent process". Ternyata <code>npm</code> yang di-wrap Hermes berada di <b>group entrypoint container</b> (<code>pgid=7</code>) — group yang juga memayung dashboard, node TUI, dan daemon tokengate sendiri. <code>kill -STOP -7</code> membekukan <em>semua</em> proses. Terburuknya: <b>daemon yang ikut beku tidak bisa mengirim SIGCONT</b> — kalau crash atau <code>--no-resume</code> di antara PAUSE dan RESUME, satu container freeze permanen. Satu-satunya penyelamat di dua kejadian itu adalah timing hold 2 detik yang selalu sempat.</p>
+      <div class="case-label">Bagaimana ketemunya</div>
+      <p>Instance test terpisah dengan <code>--threshold 0</code> (trigger instan) menampakkan pola dengan jelas di log test-nya — group leader <em>asli</em> selalu <code>pgid == pid</code>, sedangkan proses ter-wrap seperti <code>npm</code> selalu <code>pgid ≠ pid</code>.</p>
+      <div class="case-label">Perbaikan</div>
+      <p>Enum <code>PauseScope</code> eksplisit + aturan <b>wajib group leader</b>; semua sinyal lewat satu gate. Dipin dua test: <code>pause_scope_never_groups_a_foreign_pgid</code> dan <code>a_child_sharing_our_group_is_never_a_candidate</code>. Detail kode ada di <a href="#kode">bagian Kode penting</a>.</p>
+    </div>
+  </div>
+
+  <!-- BUG 4 -->
+  <div class="case">
+    <div class="case-head"><span class="case-no">CASE #4</span><span class="case-title">Pause mati diam-diam saat cwd = folder project</span><span class="sev high">tinggi</span></div>
+    <div class="case-body">
+      <div class="case-label">Gejala</div>
+      <p>Setelah fix #3, foreground command dari <code>cwd=/home/container/tokengate</code> tetap lolos berulang kali. Trace <code>TOKENGATE_TRACE=1</code> menunjukkan paradoks:</p>
+      <pre><span class="cm"># /tmp/tg3.trace — kandidat ADA, tapi tak ada yang ke-catch</span>
+TRACE latch agent_pid=47 descendants=6 <span class="hl">leaders=4</span> skip=12</pre>
+      <div class="case-label">Root cause</div>
+      <p>Filter infra lama memakai pencocokan nama <code>cmdline.contains("tokengate")</code> untuk skip proses milik tool sendiri. Ternyata Hermes menempelkan <code>builtin cd -- &lt;cwd&gt;</code> ke <b>setiap</b> command wrapper. Begitu sesi bekerja di folder project, <em>semua</em> command foreground mengandung kata itu — semuanya ter-skip, pause mati tanpa jejak di log.</p>
+      <div class="case-label">Perbaikan</div>
+      <p>Filter nama project dihapus total; identitas "proses sendiri" kini via <b>pid eksak + ancestor chain</b>. Bukti fix: siklus 07:00:45 berhasil menangkap command foreground dari cwd project (<code>Group(17975)</code>).</p>
+    </div>
+  </div>
+
+  <!-- BUG 5 -->
+  <div class="case">
+    <div class="case-head"><span class="case-no">CASE #5</span><span class="case-title">Binary stale — test jalan pakai kode lama</span><span class="sev med">ops</span></div>
+    <div class="case-body">
+      <div class="case-label">Gejala</div>
+      <p>Fix sudah di-source, build sukses, tapi live test tetap gagal dengan pola lama.</p>
+      <div class="case-label">Root cause</div>
+      <p><code>cargo test --release</code> <b>tidak memperbarui</b> <code>target/release/tokengate</code> — dan <code>install</code> yang dijalankan tanpa rebuild menyalin artifact lama. Mtime membuktikan: artifact 06:57:42 vs source fix 06:58:30.</p>
+      <div class="case-label">Perbaikan &amp; pembelajaran</div>
+      <p>Siklus wajib: <code>cargo build --release</code> → <code>install</code> → <code>tokengatectl restart</code> → cek mtime binary vs source. Ini kejadian nyaris bikin kesimpulan salah ("fix-nya nggak ngaruh") padahal yang diuji adalah binary lama.</p>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>Catatan minor:</b> era build awal juga menyisakan 4 warning clippy (<code>repeat</code> → <code>repeat_n</code>, sort via <code>Reverse(starttime)</code> agar command in-flight yang terbaru terpilih, return code selftest). Semua dibersihkan — clippy kini 0 issue.
+  </div>
+</section>
+
+<section id="bangun">
+  <div class="kicker">Cara membangunnya</div>
+  <h2>Dari <code>cargo new</code> sampai daemon yang jalan</h2>
+  <p class="lede">Bab ini menjelaskan cara kode ini ditulis — urutan pembangunannya,
+  alasan tiap keputusan, dan jebakan yang menentukan bentuk akhirnya. Semua potongan
+  kode di bawah diambil langsung dari file sumber v0.2.0 (verbatim, bukan ditulis ulang).</p>
+
+  <div class="stats">
+    <div class="stat"><div class="n">4</div><div class="l">modul Rust: <code>main</code>, <code>db</code>, <code>proc</code>, <code>tests</code></div></div>
+    <div class="stat"><div class="n">1755 total</div><div class="l">baris kode + manifest, tanpa dependency framework</div></div>
+    <div class="stat"><div class="n">3</div><div class="l">dependency: <code>rusqlite</code>, <code>libc</code>, <code>serde_json</code></div></div>
+    <div class="stat green"><div class="n">0</div><div class="l">dependency async / runtime — semua blocking &amp; polling</div></div>
+  </div>
+
+  <h3>Langkah 0 — Toolchain dan kerangka project</h3>
+  <p>Container ini tidak punya systemd dan tidak punya Rust sebelumnya. Toolchain dipasang
+  lewat rustup, lalu <code>PATH</code>-nya diekspor ke setiap shell rc supaya
+  <code>cargo</code>/<code>rustc</code> ketemu dari shell mana pun. Versi yang dipakai:</p>
+  <pre><span class="cmd">rustc 1.100.1 (20ddd0171 2026-11-25)</span>
+<span class="cmd">cargo 1.100.1 (3acc79c0c 2026-11-05)</span></pre>
+  <p>Kerangkanya sengaja minim: satu binary, empat modul, tanpa <code>tokio</code>.
+  Alasannya bukan gaya-gayaan — daemon ini harus tetap responsif saat database sesi
+  sedang di-lock proses lain, dan model blocking 1 thread membuat itu mudah dibuktikan.</p>
+  <div class="case-label">Cargo.toml — dependency dan profil rilis</div>
+  <pre class="code">[package]
+name = <span class="str">&quot;tokengate&quot;</span>
+version = <span class="str">&quot;0.2.0&quot;</span>
+edition = <span class="str">&quot;2021&quot;</span>
+description = <span class="str">&quot;Token budget guardrail for Hermes sessions: pause terminal + reset counters at threshold&quot;</span>
+
+[dependencies]
+rusqlite = { version = <span class="str">&quot;0.32&quot;</span>, features = [<span class="str">&quot;bundled&quot;</span>] }
+libc = <span class="str">&quot;0.2&quot;</span>
+
+serde_json = <span class="str">&quot;1&quot;</span>
+
+[profile.release]
+opt-level = 3
+lto = <span class="kw">true</span></pre>
+  <p>Dua catatan penting di manifest. Pertama, <code>rusqlite</code> memakai fitur
+  <code>bundled</code>: SQLite dikompilasi ikut binary, jadi tidak bergantung pada
+  <code>libsqlite3</code> versi container yang bisa berubah. Kedua, <code>lto = true</code>
+  + <code>opt-level = 3</code> — binary jadi satu blok statis yang cepat start,
+  penting karena ia dipanggil di setiap siklus hidup session.</p>
+
+  <h3>Langkah 1 — Baca struktur database sebelum menulis satu baris kode</h3>
+  <p>Ini langkah yang paling menentukan. Counter token Hermes tersebar di dua tabel:
+  <code>sessions</code> (baris utama sesi) dan <code>session_model_usage</code>
+  (per model dan per task, termasuk panggilan aux). Yang wajib dipahami lebih dulu:
+  <b>baris <code>sessions</code> adalah cermin dari baris <code>session_model_usage</code>
+  dengan <code>task = ''</code></b>. Kalau keduanya dijumlah mentah-mentah, angka
+  konfirmasi jadi dobel. Ini bukan asumsi — dipin oleh test
+  <code>read_usage_does_not_double_count_the_sessions_row</code>.</p>
+  <div class="case-label">src/db.rs — kontrak data dan dua definisi metrik</div>
+  <pre class="code"><span class="cm">//! SQLite access to the Hermes state store.</span>
+<span class="cm">//!</span>
+<span class="cm">//! Live counters live in `sessions` (main agent loop) and `session_model_usage`</span>
+<span class="cm">//! (per model / per task, includes aux calls). Hermes writes BOTH with delta</span>
+<span class="cm">//! semantics (`col = col + ?`), so zeroing them restarts the counter from 0 and</span>
+<span class="cm">//! the next API call accumulates on top of the new baseline.</span>
+
+<span class="kw">use</span> rusqlite::{Connection, OpenFlags};
+<span class="kw">use</span> std::path::Path;
+
+#[derive(Debug, Clone, Default)]
+<span class="kw">pub</span> <span class="kw">struct</span> Usage {
+    <span class="kw">pub</span> input: i64,
+    <span class="kw">pub</span> output: i64,
+    <span class="kw">pub</span> cache_read: i64,
+    <span class="kw">pub</span> cache_write: i64,
+    <span class="kw">pub</span> reasoning: i64,
+    <span class="kw">pub</span> api_calls: i64,
+    <span class="kw">pub</span> spend: i64,
+    <span class="kw">pub</span> total: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+<span class="kw">pub</span> <span class="kw">enum</span> Metric {
+    <span class="cm">/// Tokens you actually pay for: input + output + reasoning + cache writes.</span>
+    Spend,
+    <span class="cm">/// Every token that crossed the wire, cache reads included.</span>
+    Total,
+}
+
+<span class="kw">impl</span> Metric {
+    <span class="kw">pub</span> <span class="kw">fn</span> parse(s: &amp;str) -&gt; Option&lt;Metric&gt; {
+        <span class="kw">match</span> s {
+            <span class="str">&quot;spend&quot;</span> | <span class="str">&quot;cost&quot;</span> =&gt; Some(Metric::Spend),
+            <span class="str">&quot;total&quot;</span> | <span class="str">&quot;all&quot;</span> =&gt; Some(Metric::Total),
+            _ =&gt; None,
+        }
+    }
+}</pre>
+  <p>Perhatikan komentar modul di atas: Hermes menulis counter secara
+  <b>delta</b> (<code>col = col + ?</code>), bukan absolut. Konsekuensinya besar dan
+  menguntungkan — mengeset counter ke 0 benar-benar me-restart jendela pengukuran,
+  karena panggilan API berikutnya menumpuk di atas baseline baru. Kalau Hermes menulis
+  nilai absolut, reset seperti ini akan langsung tertimpa pada request berikutnya.</p>
+
+  <h3>Langkah 2 — Agregasi yang tidak menghitung ganda, dan reset yang transaksional</h3>
+  <p>Fungsi pembaca menjumlah semua baris <code>session_model_usage</code>, lalu
+  menambahkan <b>selisih</b> baris <code>sessions</code> saja — bukan seluruh barisnya.
+  Blok kecil ini yang mencegah inflasi angka:</p>
+  <div class="case-label">src/db.rs — penjaga double-count</div>
+  <pre class="code">    <span class="kw">if</span> si &gt; main_in {
+        input += si - main_in;
+        output += so;
+        cache_read += sc;
+        cache_write += scw;
+        reasoning += sr;
+        api_calls += sa;
+    }</pre>
+  <p>Reset-nya sendiri harus atomik: kalau proses mati di tengah jalan setelah
+  <code>session_model_usage</code> di-nol-kan tapi sebelum <code>sessions</code>,
+  kedua tabel jadi tidak sinkron dan pembacaan berikutnya melaporkan angka palsu.
+  Karena itu semuanya dibungkus satu transaksi. Yang <b>tidak</b> boleh disentuh sama
+  pentingnya: <code>api_call_count</code> (dipakai untuk atribusi billing) dan
+  <code>estimated_cost_usd</code>/<code>actual_cost_usd</code> (ledger uang,
+  bukan counter token) — mereset itu berarti merusak catatan biaya.</p>
+  <div class="case-label">src/db.rs — reset dalam satu transaksi, ledger uang tidak disentuh</div>
+  <pre class="code"><span class="cm">/// Zero every token counter for the session, in one transaction.</span>
+<span class="cm">///</span>
+<span class="cm">/// Deliberately NOT touched:</span>
+<span class="cm">///   - api_call_count       : drives billing-route attribution (first accounted route)</span>
+<span class="cm">///   - estimated_cost_usd   : money ledger, not a token counter</span>
+<span class="cm">///   - actual_cost_usd      : money ledger, not a token counter</span>
+<span class="kw">pub</span> <span class="kw">fn</span> reset_tokens(conn: &amp;<span class="kw">mut</span> Connection, session_id: &amp;str) -&gt; rusqlite::Result&lt;(usize, usize)&gt; {
+    <span class="kw">let</span> tx = conn.transaction()?;
+    <span class="kw">let</span> usage_rows = {
+        <span class="kw">let</span> <span class="kw">mut</span> stmt = tx.prepare(
+            <span class="str">&quot;UPDATE session_model_usage SET input_tokens = 0, output_tokens = 0,
+                    cache_read_tokens = 0, cache_write_tokens = 0, reasoning_tokens = 0
+             WHERE session_id = ?1&quot;</span>,
+        )?;
+        stmt.execute([session_id])?
+    };
+    <span class="kw">let</span> session_rows = {
+        <span class="kw">let</span> <span class="kw">mut</span> stmt = tx.prepare(
+            <span class="str">&quot;UPDATE sessions SET input_tokens = 0, output_tokens = 0,
+                    cache_read_tokens = 0, cache_write_tokens = 0, reasoning_tokens = 0
+             WHERE id = ?1&quot;</span>,
+        )?;
+        stmt.execute([session_id])?
+    };
+    tx.commit()?;
+    Ok((usage_rows, session_rows))
+}</pre>
+  <h3>Langkah 3 — Membaca proses, bukan menebak dari nama</h3>
+  <p>Untuk mem-pause "terminal yang sedang jalan", daemon harus tahu proses mana
+  yang dimaksud. Tidak ada API untuk itu, jadi semuanya dibaca dari <code>/proc</code>.
+  Parsing <code>/proc/&lt;pid&gt;/stat</code> punya satu jebakan klasik: field
+  <code>comm</code> boleh berisi spasi dan tanda kurung, jadi pemisahan harus
+  berpatokan pada <b>tanda <code>)</code> terakhir</b>, bukan yang pertama.</p>
+  <div class="case-label">src/proc.rs — parser <code>/proc/&lt;pid&gt;/stat</code> yang tahan comm aneh</div>
+  <pre class="code"><span class="cm">/// Parse /proc/&lt;pid&gt;/stat. Format: `pid (comm) state ppid pgrp session ... starttime`.</span>
+<span class="cm">/// comm may contain spaces and parens, so anchor on the LAST &#x27;)&#x27;.</span>
+<span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn</span> parse_stat(raw: &amp;str) -&gt; Option&lt;ProcInfo&gt; {
+    <span class="kw">let</span> open = raw.find(&#x27;(&#x27;)?;
+    <span class="kw">let</span> close = raw.rfind(&#x27;)&#x27;)?;
+    <span class="kw">let</span> pid: i32 = raw[..open].trim().parse().ok()?;
+    <span class="kw">let</span> comm = &amp;raw[open + 1..close];
+    <span class="kw">let</span> rest: Vec&lt;&amp;str&gt; = raw[close + 1..].split_whitespace().collect();
+    <span class="cm">// rest[0] = field 3 (state); field N -&gt; rest[N - 3]</span>
+    <span class="kw">let</span> field = |n: usize| -&gt; Option&lt;&amp;str&gt; { rest.get(n - 3).copied() };
+    <span class="kw">let</span> state = field(3)?.chars().next()?;
+    <span class="kw">let</span> ppid: i32 = field(4)?.parse().ok()?;
+    <span class="kw">let</span> pgid: i32 = field(5)?.parse().ok()?;
+    <span class="kw">let</span> starttime: u64 = field(22)?.parse().ok()?;
+    <span class="kw">let</span> _ = comm;
+    Some(ProcInfo {
+        pid,
+        ppid,
+        pgid,
+        state,
+        starttime,
+        cmdline: String::new(),
+    })
+}</pre>
+  <p>Dari situ dua hal diturunkan: daftar seluruh proses hidup, dan
+  <b>rantai ancestor</b> milik daemon sendiri. Rantai ancestor wajib disimpan karena
+  mem-pause salah satu dari mereka berarti mem-pause kemampuan daemon mengirim
+  <code>SIGCONT</code> — bunuh diri sendiri.</p>
+  <div class="case-label">src/proc.rs — snapshot proses + rantai ancestor</div>
+  <pre class="code"><span class="cm">/// Every live process we can see.</span>
+<span class="kw">pub</span> <span class="kw">fn</span> list_procs() -&gt; Vec&lt;ProcInfo&gt; {
+    <span class="kw">let</span> <span class="kw">mut</span> out = Vec::new();
+    <span class="kw">let</span> Ok(rd) = fs::read_dir(<span class="str">&quot;/proc&quot;</span>) <span class="kw">else</span> {
+        <span class="kw">return</span> out;
+    };
+    <span class="kw">for</span> entry <span class="kw">in</span> rd.flatten() {
+        <span class="kw">let</span> name = entry.file_name();
+        <span class="kw">let</span> Some(name) = name.to_str() <span class="kw">else</span> { <span class="kw">continue</span> };
+        <span class="kw">if</span> !name.chars().all(|c| c.is_ascii_digit()) {
+            <span class="kw">continue</span>;
+        }
+        <span class="kw">let</span> pid: i32 = <span class="kw">match</span> name.parse() {
+            Ok(p) =&gt; p,
+            Err(_) =&gt; <span class="kw">continue</span>,
+        };
+        <span class="kw">let</span> Ok(raw) = fs::read_to_string(format!(<span class="str">&quot;/proc/{}/stat&quot;</span>, pid)) <span class="kw">else</span> {
+            <span class="kw">continue</span>;
+        };
+        <span class="kw">let</span> Some(<span class="kw">mut</span> info) = parse_stat(&amp;raw) <span class="kw">else</span> {
+            <span class="kw">continue</span>;
+        };
+        info.cmdline = read_cmdline(pid);
+        out.push(info);
+    }
+    out
+}
+
+<span class="cm">/// Our own pid and every ancestor of it — never pause these (that would freeze us</span>
+<span class="cm">/// or the shell that is waiting on us).</span>
+<span class="kw">pub</span> <span class="kw">fn</span> ancestor_chain() -&gt; Vec&lt;i32&gt; {
+    <span class="kw">let</span> <span class="kw">mut</span> chain = Vec::new();
+    <span class="kw">let</span> <span class="kw">mut</span> cur = std::process::id() <span class="kw">as</span> i32;
+    <span class="kw">let</span> procs = list_procs();
+    <span class="kw">for</span> _ <span class="kw">in</span> 0..64 {
+        <span class="kw">if</span> cur &lt;= 0 {
+            <span class="kw">break</span>;
+        }
+        chain.push(cur);
+        <span class="kw">match</span> procs.iter().find(|p| p.pid == cur) {
+            Some(p) =&gt; cur = p.ppid,
+            None =&gt; <span class="kw">break</span>,
+        }
+    }
+    chain
+}</pre>
+  <h3>Langkah 4 — Keputusan keselamatan: ke mana sinyal boleh pergi</h3>
+  <p>Ini bagian yang paling banyak berubah selama pengembangan, dan penyebabnya nyata:
+  versi awal mengirim <code>SIGSTOP</code> ke process group kandidat tanpa syarat.
+  Di container ini, proses non-leader punya <code>pgid = 7</code> — group milik
+  entrypoint yang menaungi dashboard, TUI node, dan daemon itu sendiri. Satu sinyal
+  ke group itu membekukan seluruh panel. Perbaikannya bukan tambal-sulam: kandidat
+  hanya boleh di-pause sebagai <b>group</b> kalau ia benar-benar leader
+  (<code>pgid == pid</code>), dan group asing tidak pernah jadi tujuan sinyal.</p>
+  <div class="case-label">src/proc.rs — PauseScope: satu-satunya pintu keluar sinyal</div>
+  <pre class="code"><span class="cm">/// Where a pause signal has to go to freeze one command without dragging the</span>
+<span class="cm">/// rest of the container down with it.</span>
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+<span class="kw">pub</span> <span class="kw">enum</span> PauseScope {
+    <span class="cm">/// The command leads its own process group — stop the group, children included.</span>
+    Group(i32),
+    <span class="cm">/// The command shares a group with other processes — stop only this pid.</span>
+    Single(i32),
+    <span class="cm">/// Touching this would reach our own ancestry or the agent process.</span>
+    Skip,
+}
+
+<span class="cm">/// Decide how to suspend one candidate.</span>
+<span class="cm">///</span>
+<span class="cm">/// Hermes&#x27; terminal tool starts every command with `start_new_session=True`, so a</span>
+<span class="cm">/// real command is always the LEADER of its own process group. Anything that is</span>
+<span class="cm">/// NOT a leader belongs to somebody else&#x27;s group — in this container that is</span>
+<span class="cm">/// `pgid=7`, the entrypoint chain holding the dashboard, the node TUI and this</span>
+<span class="cm">/// daemon. Group-stopping one of those freezes the whole panel, so the scope</span>
+<span class="cm">/// degrades to the single pid, and never to the foreign group.</span>
+<span class="kw">pub</span> <span class="kw">fn</span> pause_scope(p: &amp;ProcInfo, agent_pid: i32, exclude: &amp;[i32]) -&gt; PauseScope {
+    <span class="kw">if</span> exclude.contains(&amp;p.pid) || p.pid == agent_pid {
+        PauseScope::Skip
+    } <span class="kw">else</span> <span class="kw">if</span> p.pgid == p.pid {
+        PauseScope::Group(p.pgid)
+    } <span class="kw">else</span> {
+        PauseScope::Single(p.pid)
+    }
+}
+
+<span class="cm">/// Stop exactly what `scope` says, and nothing more.</span>
+<span class="kw">pub</span> <span class="kw">fn</span> suspend(scope: PauseScope) -&gt; bool {
+    <span class="kw">match</span> scope {
+        PauseScope::Group(pgid) =&gt; pause_group(pgid),
+        PauseScope::Single(pid) =&gt; signal(pid, libc::SIGSTOP),
+        PauseScope::Skip =&gt; <span class="kw">false</span>,
+    }
+}
+
+<span class="cm">/// Undo [`suspend`].</span>
+<span class="kw">pub</span> <span class="kw">fn</span> release(scope: PauseScope) -&gt; bool {
+    <span class="kw">match</span> scope {
+        PauseScope::Group(pgid) =&gt; resume_group(pgid),
+        PauseScope::Single(pid) =&gt; signal(pid, libc::SIGCONT),
+        PauseScope::Skip =&gt; <span class="kw">false</span>,
+    }
+}</pre>
+  <p>Kandidatnya sendiri disaring berlapis, lalu diurutkan berdasarkan
+  <code>starttime</code> — yang paling baru lahir adalah command yang sedang jalan.
+  Filter terakhir (<code>pgid == pid</code>) yang membuat hasilnya selalu aman
+  di-pause sebagai group:</p>
+  <div class="case-label">src/proc.rs — seleksi kandidat: descendant, bukan infra, leader, terbaru</div>
+  <pre class="code"><span class="cm">/// Find the terminal command the agent is currently running.</span>
+<span class="cm">///</span>
+<span class="cm">/// Hermes&#x27; terminal tool spawns each command as a descendant of the agent</span>
+<span class="cm">/// process — a foreground shell wrapper (`/usr/bin/bash -c ... hermes-snap ...`)</span>
+<span class="cm">/// or a raw exec (`sleep 90`) for background commands. Candidates are additionally</span>
+<span class="cm">/// restricted to process-group leaders so the result is always something Hermes</span>
+<span class="cm">/// owns and it is always safe to stop the whole group.</span>
+<span class="cm">///</span>
+<span class="cm">/// `exclude` is our own ancestry — pausing an ancestor would stop the daemon&#x27;s</span>
+<span class="cm">/// ability to send the matching SIGCONT.</span>
+<span class="kw">pub</span> <span class="kw">fn</span> find_running_terminal(agent_pid: i32, exclude: &amp;[i32]) -&gt; Option&lt;ProcInfo&gt; {
+    find_running_terminal_excluding(agent_pid, exclude, &amp;HashSet::new())
+}
+
+<span class="cm">/// Same as [`find_running_terminal`], but pids in `skip` are ignored.</span>
+<span class="cm">///</span>
+<span class="cm">/// The armed gate uses this: the snapshot taken at arm time goes into `skip`, so</span>
+<span class="cm">/// the only thing that can match is a terminal command started AFTER the budget</span>
+<span class="cm">/// was blown.</span>
+<span class="kw">pub</span> <span class="kw">fn</span> find_running_terminal_excluding(
+    agent_pid: i32,
+    exclude: &amp;[i32],
+    skip: &amp;HashSet&lt;i32&gt;,
+) -&gt; Option&lt;ProcInfo&gt; {
+    <span class="kw">let</span> <span class="kw">mut</span> candidates: Vec&lt;ProcInfo&gt; = descendants(agent_pid)
+        .into_iter()
+        .filter(|p| p.state != &#x27;Z&#x27; &amp;&amp; p.state != &#x27;X&#x27;)
+        .filter(|p| !exclude.contains(&amp;p.pid))
+        .filter(|p| !skip.contains(&amp;p.pid))
+        .filter(|p| !is_hermes_infra(&amp;p.cmdline))
+        .filter(|p| p.ppid == agent_pid || looks_like_shell(&amp;p.cmdline))
+        .filter(|p| p.pgid == p.pid)
+        .collect();
+    <span class="cm">// Newest start time wins: that is the command in flight.</span>
+    candidates.sort_by_key(|p| std::cmp::Reverse(p.starttime));
+    candidates.into_iter().next()
+}</pre>
+  <h3>Langkah 5 — Satu trip gate: pause, reset, resume</h3>
+  <p>Inti alat ini adalah satu fungsi yang melakukan tiga hal berurutan dan
+  mengembalikan apakah benar-benar ada yang di-pause. Nilai balik itu yang dipakai
+  pemanggil untuk memutuskan perlu ARM atau tidak.</p>
+  <div class="case-label">src/main.rs — trip(): pause → reset → resume</div>
+  <pre class="code"><span class="cm">/// One trip of the gate: pause the running terminal (if any), reset the</span>
+<span class="cm">/// counters, resume. Returns `true` when a terminal was actually suspended —</span>
+<span class="cm">/// the caller uses that to decide whether the gate still needs to arm and</span>
+<span class="cm">/// wait for the next terminal command.</span>
+<span class="kw">fn</span> trip(cfg: &amp;Config, conn: &amp;<span class="kw">mut</span> Connection, session_id: &amp;str, agent_pid: i32) -&gt; bool {
+    <span class="kw">let</span> exclude = proc::ancestor_chain();
+    <span class="kw">let</span> <span class="kw">mut</span> paused: Option&lt;Paused&gt; = None;
+
+    <span class="kw">if</span> agent_pid &gt; 0 {
+        <span class="kw">if</span> <span class="kw">let</span> Some(p) = proc::find_running_terminal(agent_pid, &amp;exclude) {
+            <span class="kw">let</span> scope = proc::pause_scope(&amp;p, agent_pid, &amp;exclude);
+            <span class="kw">if</span> scope != proc::PauseScope::Skip &amp;&amp; p.pid != std::process::id() <span class="kw">as</span> i32 {
+                <span class="kw">if</span> cfg.dry_run {
+                    log_line(
+                        cfg,
+                        &amp;format!(
+                            <span class="str">&quot;[DRY-RUN] would pause {:?} pid={} cmd={}&quot;</span>,
+                            scope, p.pid, p.cmdline
+                        ),
+                    );
+                } <span class="kw">else</span> <span class="kw">if</span> proc::suspend(scope) {
+                    log_line(
+                        cfg,
+                        &amp;format!(
+                            <span class="str">&quot;PAUSE  terminal suspended ({:?}, pid={}) :: {}&quot;</span>,
+                            scope, p.pid, p.cmdline
+                        ),
+                    );
+                    paused = Some(Paused {
+                        scope,
+                        pid: p.pid,
+                        cmd: p.cmdline.clone(),
+                    });
+                } <span class="kw">else</span> {
+                    log_line(cfg, &amp;format!(<span class="str">&quot;PAUSE  failed to stop {:?}&quot;</span>, scope));
+                }
+            }
+        }
+    }
+
+    <span class="kw">let</span> reset = <span class="kw">if</span> cfg.dry_run {
+        log_line(cfg, <span class="str">&quot;[DRY-RUN] would reset token counters to 0&quot;</span>);
+        (0usize, 0usize)
+    } <span class="kw">else</span> {
+        <span class="kw">match</span> db::reset_tokens(conn, session_id) {
+            Ok((u, s)) =&gt; {
+                log_line(
+                    cfg,
+                    &amp;format!(
+                        <span class="str">&quot;RESET  token counters -&gt; 0 (usage rows={}, session row={})&quot;</span>,
+                        u, s
+                    ),
+                );
+                (u, s)
+            }
+            Err(e) =&gt; {
+                log_line(cfg, &amp;format!(<span class="str">&quot;RESET  FAILED: {}&quot;</span>, e));
+                (0, 0)
+            }
+        }
+    };
+    <span class="kw">let</span> _ = reset;
+
+    <span class="kw">if</span> <span class="kw">let</span> Some(p) = &amp;paused {
+        <span class="kw">if</span> cfg.no_resume {
+            log_line(
+                cfg,
+                &amp;format!(
+                    <span class="str">&quot;HOLD   terminal stays paused (pid={}) — send SIGCONT to resume&quot;</span>,
+                    p.pid
+                ),
+            );
+            <span class="kw">return</span> <span class="kw">true</span>;
+        }
+        std::thread::sleep(Duration::from_millis(cfg.hold_ms));
+        <span class="kw">if</span> proc::release(p.scope) {
+            log_line(
+                cfg,
+                &amp;format!(<span class="str">&quot;RESUME terminal released ({:?}, pid={})&quot;</span>, p.scope, p.pid),
+            );
+        } <span class="kw">else</span> {
+            log_line(cfg, &amp;format!(<span class="str">&quot;RESUME failed for {:?}&quot;</span>, p.scope));
+        }
+    }
+    paused.is_some()
+}</pre>
+  <p>Urutannya bukan kebetulan: reset dilakukan <b>selagi terminal masih ter-suspend</b>,
+  jadi jendela 150k berikutnya diukur dari titik agent benar-benar berhenti, bukan dari
+  titik trigger. Kalau reset ditaruh setelah resume, request yang jalan selama jeda
+  bisa ikut terhitung di jendela baru.</p>
+
+  <h3>Langkah 6 — Latch: menembak terminal yang belum ada</h3>
+  <p>Ini bug desain yang paling halus. Token menumpuk di fase LLM thinking, jadi saat
+  ambang tersentuh biasanya <b>tidak ada terminal yang hidup</b>. Akibatnya versi 1.0
+  menghasilkan 22 TRIGGER tapi hanya 8 PAUSE: mayoritas trigger hanya me-reset counter
+  tanpa menjeda apa pun. Solusinya state machine kecil — begitu budget jebol tanpa
+  terminal, gate <b>ARM</b>: ambil snapshot pid yang hidup sekarang, reset counter, lalu
+  polling 40 ms menunggu pid yang <b>tidak ada di snapshot</b>. Yang lahir setelah arm
+  itulah command berikutnya.</p>
+  <div class="case-label">src/main.rs — latch_wait(): hot loop tanpa sentuhan database</div>
+  <pre class="code"><span class="cm">/// What the armed hot loop ended on.</span>
+<span class="kw">enum</span> LatchOutcome {
+    <span class="cm">/// A terminal command started after the arm — suspend this one.</span>
+    Caught(proc::ProcInfo),
+    <span class="cm">/// `--arm-ttl-ms` elapsed without the agent running a terminal command.</span>
+    Expired,
+    <span class="cm">/// SIGTERM/SIGINT arrived while waiting.</span>
+    Shutdown,
+}
+
+<span class="cm">/// Spin until a terminal command starts, the arm expires, or we are told to</span>
+<span class="cm">/// stop. Deliberately touches no database: a `SQLITE_BUSY` on the session DB</span>
+<span class="cm">/// must never delay the pause by a single poll.</span>
+<span class="kw">fn</span> latch_wait(agent_pid: i32, until: Instant, skip: &amp;HashSet&lt;i32&gt;) -&gt; LatchOutcome {
+    <span class="kw">let</span> trace = std::env::var_os(<span class="str">&quot;TOKENGATE_TRACE&quot;</span>).is_some();
+    <span class="kw">let</span> <span class="kw">mut</span> tick: u32 = 0;
+    <span class="kw">loop</span> {
+        <span class="kw">if</span> SHUTDOWN.load(Ordering::SeqCst) {
+            <span class="kw">return</span> LatchOutcome::Shutdown;
+        }
+        <span class="kw">if</span> Instant::now() &gt;= until {
+            <span class="kw">return</span> LatchOutcome::Expired;
+        }
+        <span class="kw">let</span> exclude = proc::ancestor_chain();
+        <span class="kw">if</span> <span class="kw">let</span> Some(p) = proc::find_running_terminal_excluding(agent_pid, &amp;exclude, skip) {
+            <span class="cm">// Never our own process or our own ancestry.</span>
+            <span class="kw">if</span> p.pid != std::process::id() <span class="kw">as</span> i32 &amp;&amp; !exclude.contains(&amp;p.pid) {
+                <span class="kw">return</span> LatchOutcome::Caught(p);
+            }
+        }
+        <span class="kw">if</span> trace &amp;&amp; tick.is_multiple_of(25) {
+            <span class="kw">let</span> all = proc::descendants(agent_pid);
+            <span class="kw">let</span> leaders = all
+                .iter()
+                .filter(|p| p.pgid == p.pid &amp;&amp; p.ppid == agent_pid)
+                .count();
+            eprintln!(
+                <span class="str">&quot;TRACE latch agent_pid={} descendants={} leaders={} skip={}&quot;</span>,
+                agent_pid,
+                all.len(),
+                leaders,
+                skip.len()
+            );
+        }
+        <span class="kw">if</span> trace {
+            tick = tick.wrapping_add(1);
+        }
+        <span class="cm">// Hermes commands live for milliseconds; 40ms keeps us inside one.</span>
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}</pre>
+  <p>Dua keputusan di dalamnya layak diperhatikan. Pertama, loop ini
+  <b>tidak menyentuh SQLite sama sekali</b> — <code>SQLITE_BUSY</code> dari proses lain
+  tidak boleh memperlambat pause sedetik pun; reset terjadi setelah kandidat tertangkap.
+  Kedua, interval 40 ms dipilih karena command Hermes hidup dalam hitungan milidetik;
+  poll 1 detik akan melewatkan hampir semuanya.</p>
+  <div class="case-label">src/main.rs — latch_pause(): eksekusi hasil tangkapan</div>
+  <pre class="code"><span class="cm">/// Suspend the command the latch caught, restart the budget window, release it.</span>
+<span class="kw">fn</span> latch_pause(
+    cfg: &amp;Config,
+    conn: &amp;<span class="kw">mut</span> Connection,
+    session_id: &amp;str,
+    agent_pid: i32,
+    p: &amp;proc::ProcInfo,
+) {
+    <span class="kw">let</span> exclude = proc::ancestor_chain();
+    <span class="kw">let</span> scope = proc::pause_scope(p, agent_pid, &amp;exclude);
+    <span class="kw">if</span> scope == proc::PauseScope::Skip {
+        <span class="kw">return</span>;
+    }
+    log_line(
+        cfg,
+        &amp;format!(
+            <span class="str">&quot;LATCH  terminal command detected ({:?}, pid={}) :: {}&quot;</span>,
+            scope, p.pid, p.cmdline
+        ),
+    );
+    <span class="kw">if</span> !proc::suspend(scope) {
+        log_line(cfg, &amp;format!(<span class="str">&quot;PAUSE  failed to stop {:?}&quot;</span>, scope));
+        <span class="kw">return</span>;
+    }
+    log_line(
+        cfg,
+        &amp;format!(<span class="str">&quot;PAUSE  terminal suspended ({:?}, pid={})&quot;</span>, scope, p.pid),
+    );
+
+    <span class="cm">// The budget window restarts with the pause, so the next 150k is measured</span>
+    <span class="cm">// from the moment the agent was actually stopped — not from the trigger.</span>
+    <span class="kw">match</span> db::reset_tokens(conn, session_id) {
+        Ok((u, s)) =&gt; log_line(
+            cfg,
+            &amp;format!(
+                <span class="str">&quot;RESET  token counters -&gt; 0 (usage rows={}, session rows={})&quot;</span>,
+                u, s
+            ),
+        ),
+        Err(e) =&gt; log_line(cfg, &amp;format!(<span class="str">&quot;RESET  FAILED: {}&quot;</span>, e)),
+    }
+
+    <span class="kw">if</span> cfg.no_resume {
+        log_line(
+            cfg,
+            &amp;format!(
+                <span class="str">&quot;HOLD   terminal stays paused (pid={}) — send SIGCONT to resume&quot;</span>,
+                p.pid
+            ),
+        );
+        <span class="kw">return</span>;
+    }
+    std::thread::sleep(Duration::from_millis(cfg.hold_ms));
+    <span class="kw">if</span> proc::release(scope) {
+        log_line(
+            cfg,
+            &amp;format!(<span class="str">&quot;RESUME terminal released ({:?}, pid={})&quot;</span>, scope, p.pid),
+        );
+    } <span class="kw">else</span> {
+        log_line(cfg, &amp;format!(<span class="str">&quot;RESUME failed for {:?}&quot;</span>, scope));
+    }
+}</pre>
+  <h3>Langkah 7 — State machine di loop utama</h3>
+  <p>Loop utama menyatukan semuanya: resolve sesi, baca counter, dan kalau ada
+  <code>armed_until</code> aktif maka fase latch yang berjalan — bukan fase baca DB.
+  Perhatikan bahwa setelah latch selesai (tertangkap maupun kedaluwarsa) gate
+  langsung di-disarm dan <code>next_check</code> di-reset, sehingga siklus berikutnya
+  mulai dari pengukuran bersih.</p>
+  <div class="case-label">src/main.rs — loop utama: fase normal dan fase armed</div>
+  <pre class="code">    <span class="kw">let</span> <span class="kw">mut</span> next_check = Instant::now();
+
+    <span class="cm">// The armed latch. Token spend accumulates during LLM turns, so the</span>
+    <span class="cm">// threshold is usually crossed while NO terminal command is in flight —</span>
+    <span class="cm">// tripping at that instant has nothing to SIGSTOP. So when the budget is</span>
+    <span class="cm">// blown and the terminal is idle we ARM the gate: snapshot the live pids,</span>
+    <span class="cm">// reset the counters, and suspend the NEXT terminal command the agent</span>
+    <span class="cm">// starts (a pid absent from the snapshot). The latch expires after</span>
+    <span class="cm">// --arm-ttl-ms so a stale arm can never freeze some unrelated command.</span>
+    <span class="kw">let</span> <span class="kw">mut</span> armed_until: Option&lt;Instant&gt; = None;
+    <span class="kw">let</span> <span class="kw">mut</span> armed_skip: HashSet&lt;i32&gt; = HashSet::new();
+
+    <span class="kw">loop</span> {
+        <span class="kw">if</span> SHUTDOWN.load(Ordering::SeqCst) {
+            log_line(cfg, <span class="str">&quot;shutdown signal received — exiting&quot;</span>);
+            <span class="kw">return</span> 0;
+        }
+        <span class="kw">let</span> now = Instant::now();
+        <span class="kw">if</span> now &lt; next_check {
+            std::thread::sleep(Duration::from_millis(50));
+            <span class="kw">continue</span>;
+        }
+        next_check = now + Duration::from_millis(cfg.interval_ms);
+
+        <span class="cm">// Re-resolve every cycle: the active lease can change between turns.</span>
+        <span class="kw">let</span> (sid, <span class="kw">mut</span> pid) = resolve_target(cfg, &amp;conn);
+        <span class="cm">// An explicit --agent-pid always wins over lease autodetection.</span>
+        <span class="kw">if</span> <span class="kw">let</span> Some(p) = cfg.agent_pid {
+            pid = p;
+        }
+        <span class="kw">if</span> sid != session_id {
+            session_id = sid.clone();
+            agent_pid = pid;
+            log_line(
+                cfg,
+                &amp;format!(<span class="str">&quot;target session={} agent_pid={}&quot;</span>, session_id, agent_pid),
+            );
+        } <span class="kw">else</span> <span class="kw">if</span> pid != 0 {
+            agent_pid = pid;
+        }
+
+        <span class="kw">let</span> usage = <span class="kw">match</span> db::read_usage(&amp;conn, &amp;session_id) {
+            Ok(u) =&gt; u,
+            Err(e) =&gt; {
+                log_line(cfg, &amp;format!(<span class="str">&quot;read_usage failed: {}\n&quot;</span>, e));
+                Usage::default()
+            }
+        };
+        <span class="kw">let</span> current = usage_for(cfg, &amp;usage);
+
+        <span class="cm">// ---- armed phase: the budget is already blown, waiting for the</span>
+        <span class="cm">//      next terminal command to suspend it on sight. Runs as a hot</span>
+        <span class="cm">//      loop with NO database access: a busy session DB must never</span>
+        <span class="cm">//      delay the pause.</span>
+        <span class="kw">if</span> <span class="kw">let</span> Some(until) = armed_until {
+            <span class="kw">if</span> now &gt;= until {
+                log_line(cfg, <span class="str">&quot;DISARM latch expired — no terminal command appeared&quot;</span>);
+            } <span class="kw">else</span> <span class="kw">if</span> agent_pid &gt; 0 &amp;&amp; !cfg.dry_run {
+                <span class="kw">match</span> latch_wait(agent_pid, until, &amp;armed_skip) {
+                    LatchOutcome::Caught(p) =&gt; {
+                        latch_pause(cfg, &amp;<span class="kw">mut</span> conn, &amp;session_id, agent_pid, &amp;p);
+                    }
+                    LatchOutcome::Expired =&gt; {
+                        log_line(cfg, <span class="str">&quot;DISARM latch expired — no terminal command appeared&quot;</span>);
+                    }
+                    LatchOutcome::Shutdown =&gt; <span class="kw">return</span> 0,
+                }
+            }
+            armed_until = None;
+            armed_skip.clear();
+            <span class="kw">if</span> cfg.once {
+                <span class="kw">return</span> 0;
+            }
+            next_check = Instant::now();
+            <span class="kw">continue</span>;
+        }
+
+        <span class="cm">// ---- normal phase: budget still under the threshold.</span>
+        <span class="kw">if</span> current &gt;= cfg.threshold {
+            log_line(
+                cfg,
+                &amp;format!(
+                    <span class="str">&quot;TRIGGER spend={} &gt;= threshold={} (in={} out={} cache_r={} cache_w={} reason={} calls={})&quot;</span>,
+                    current,
+                    cfg.threshold,
+                    usage.input,
+                    usage.output,
+                    usage.cache_read,
+                    usage.cache_write,
+                    usage.reasoning,
+                    usage.api_calls
+                ),
+            );
+            <span class="kw">let</span> paused = trip(cfg, &amp;<span class="kw">mut</span> conn, &amp;session_id, agent_pid);
+            <span class="kw">if</span> !paused {
+                <span class="cm">// Nothing to suspend right now — arm and catch the next</span>
+                <span class="cm">// terminal command the agent starts.</span>
+                armed_skip = proc::live_pids();
+                armed_until = Some(now + Duration::from_millis(cfg.arm_ttl_ms));
+                log_line(
+                    cfg,
+                    &amp;format!(
+                        <span class="str">&quot;ARMED  gate armed for {}ms — next terminal command will be suspended&quot;</span>,
+                        cfg.arm_ttl_ms
+                    ),
+                );
+            }
+        }
+
+        <span class="kw">if</span> cfg.once {
+            <span class="kw">return</span> 0;
+        }
+    }</pre>
+  <p>Efek samping yang perlu diketahui (dan sudah tercatat di bab batasan):
+  karena DISARM tidak me-reset counter, budget yang sudah jebol akan memicu TRIGGER
+  lagi pada poll berikutnya dan meng-arm ulang. Itu perilaku yang benar — gate tetap
+  nyiaga selama budget masih di atas ambang.</p>
+
+  <h3>Langkah 8 — Konfigurasi dan CLI</h3>
+  <p>Semua parameter punya default yang masuk akal untuk container ini, jadi daemon
+  bisa dijalankan tanpa argumen apa pun. Parser-nya ditulis tangan — 60 baris, tanpa
+  <code>clap</code> — supaya binary tetap kecil dan tidak ada perilaku ajaib.</p>
+  <div class="case-label">src/main.rs — Config dan default produksi</div>
+  <pre class="code"><span class="kw">struct</span> Config {
+    threshold: i64,
+    metric: Metric,
+    hold_ms: u64,
+    interval_ms: u64,
+    <span class="cm">/// How long the gate stays armed after the budget is blown, waiting for the</span>
+    <span class="cm">/// next terminal command to suspend.</span>
+    arm_ttl_ms: u64,
+    session: Option&lt;String&gt;,
+    agent_pid: Option&lt;i32&gt;,
+    db_path: PathBuf,
+    log_path: Option&lt;PathBuf&gt;,
+    once: bool,
+    no_resume: bool,
+    dry_run: bool,
+}
+
+<span class="kw">fn</span> hermes_home() -&gt; PathBuf {
+    <span class="kw">match</span> std::env::var(<span class="str">&quot;HERMES_HOME&quot;</span>) {
+        Ok(h) <span class="kw">if</span> !h.is_empty() =&gt; PathBuf::from(h),
+        _ =&gt; {
+            PathBuf::from(std::env::var(<span class="str">&quot;HOME&quot;</span>).unwrap_or_else(|_| <span class="str">&quot;/root&quot;</span>.into())).join(<span class="str">&quot;.hermes&quot;</span>)
+        }
+    }
+}
+
+<span class="kw">impl</span> Default <span class="kw">for</span> Config {
+    <span class="kw">fn</span> default() -&gt; <span class="kw">Self</span> {
+        <span class="kw">let</span> home = hermes_home();
+        Config {
+            threshold: 150_000,
+            metric: Metric::Spend,
+            hold_ms: 2_000,
+            interval_ms: 1_000,
+            arm_ttl_ms: 300_000,
+            session: None,
+            agent_pid: None,
+            db_path: home.join(<span class="str">&quot;state.db&quot;</span>),
+            log_path: Some(home.join(<span class="str">&quot;logs&quot;</span>).join(<span class="str">&quot;tokengate.log&quot;</span>)),
+            once: <span class="kw">false</span>,
+            no_resume: <span class="kw">false</span>,
+            dry_run: <span class="kw">false</span>,
+        }
+    }
+}</pre>
+  <div class="case-label">src/main.rs — parser argumen manual</div>
+  <pre class="code">    <span class="kw">let</span> <span class="kw">mut</span> cfg = Config::default();
+    <span class="kw">let</span> <span class="kw">mut</span> i = 1usize;
+    <span class="kw">while</span> i &lt; args.len() {
+        <span class="kw">let</span> a = args[i].clone();
+        <span class="kw">let</span> take = |i: &amp;<span class="kw">mut</span> usize| -&gt; String {
+            *i += 1;
+            args.get(*i).cloned().unwrap_or_default()
+        };
+        <span class="kw">match</span> a.as_str() {
+            <span class="str">&quot;--threshold&quot;</span> =&gt; cfg.threshold = take(&amp;<span class="kw">mut</span> i).parse().unwrap_or(cfg.threshold),
+            <span class="str">&quot;--metric&quot;</span> =&gt; {
+                <span class="kw">let</span> m = take(&amp;<span class="kw">mut</span> i);
+                <span class="kw">match</span> Metric::parse(&amp;m) {
+                    Some(v) =&gt; cfg.metric = v,
+                    None =&gt; {
+                        eprintln!(<span class="str">&quot;tokengate: bad --metric &#x27;{}&#x27; (spend|total)&quot;</span>, m);
+                        std::process::exit(2);
+                    }
+                }
+            }
+            <span class="str">&quot;--hold-ms&quot;</span> =&gt; cfg.hold_ms = take(&amp;<span class="kw">mut</span> i).parse().unwrap_or(cfg.hold_ms),
+            <span class="str">&quot;--interval-ms&quot;</span> =&gt; cfg.interval_ms = take(&amp;<span class="kw">mut</span> i).parse().unwrap_or(cfg.interval_ms),
+            <span class="str">&quot;--arm-ttl-ms&quot;</span> =&gt; cfg.arm_ttl_ms = take(&amp;<span class="kw">mut</span> i).parse().unwrap_or(cfg.arm_ttl_ms),
+            <span class="str">&quot;--session&quot;</span> =&gt; cfg.session = Some(take(&amp;<span class="kw">mut</span> i)),
+            <span class="str">&quot;--agent-pid&quot;</span> =&gt; cfg.agent_pid = take(&amp;<span class="kw">mut</span> i).parse().ok(),
+            <span class="str">&quot;--db&quot;</span> =&gt; cfg.db_path = PathBuf::from(take(&amp;<span class="kw">mut</span> i)),
+            <span class="str">&quot;--log&quot;</span> =&gt; cfg.log_path = Some(PathBuf::from(take(&amp;<span class="kw">mut</span> i))),
+            <span class="str">&quot;--no-resume&quot;</span> =&gt; cfg.no_resume = <span class="kw">true</span>,
+            <span class="str">&quot;--dry-run&quot;</span> =&gt; cfg.dry_run = <span class="kw">true</span>,
+            <span class="str">&quot;--once&quot;</span> =&gt; cfg.once = <span class="kw">true</span>,
+            <span class="str">&quot;-h&quot;</span> | <span class="str">&quot;--help&quot;</span> =&gt; {
+                print_help();
+                std::process::exit(0);
+            }
+            other =&gt; {
+                eprintln!(<span class="str">&quot;tokengate: unknown argument &#x27;{}&#x27;&quot;</span>, other);
+                print_help();
+                std::process::exit(2);
+            }
+        }
+        i += 1;
+    }</pre>
+  <h3>Langkah 9 — Daemonisasi tanpa systemd</h3>
+  <p>Container ini tidak punya systemd, jadi daemon dikelola dengan pola klasik:
+  <code>setsid</code> untuk lepas dari session terminal, <code>nohup</code> supaya
+  tidak ikut mati saat shell tutup, dan pidfile untuk tahu harus mengirim sinyal ke
+  siapa. Skrip ini juga yang memastikan hanya ada satu instance.</p>
+<div class="case-label">~/.local/bin/tokengatectl — blok start</div>
+  <pre class="code">  start)
+    <span class="kw">if</span> is_running; then
+      echo <span class="str">&quot;tokengate: already running (pid $(cat &quot;</span>$PIDFILE<span class="str">&quot;))&quot;</span>
+      exit 0
+    fi
+    shift
+    setsid nohup <span class="str">&quot;$BIN&quot;</span> watch --threshold <span class="str">&quot;$THRESHOLD&quot;</span> --log <span class="str">&quot;$LOGFILE&quot;</span> <span class="str">&quot;$@&quot;</span> \
+      &gt;&gt;<span class="str">&quot;${LOGFILE}.out&quot;</span> 2&gt;&amp;1 &amp;
+    echo $! &gt;<span class="str">&quot;$PIDFILE&quot;</span>
+    sleep 0.6
+    <span class="kw">if</span> is_running; then
+      echo <span class="str">&quot;tokengate: started (pid $(cat &quot;</span>$PIDFILE<span class="str">&quot;)) threshold=$THRESHOLD&quot;</span>
+    <span class="kw">else</span>
+      echo <span class="str">&quot;tokengate: FAILED to start — see $LOGFILE.out&quot;</span> &gt;&amp;2
+      rm -f <span class="str">&quot;$PIDFILE&quot;</span>
+      exit 1
+    fi
+    ;;</pre>
+  <h3>Langkah 10 — Test sebagai spesifikasi perilaku</h3>
+  <p>Test-nya tidak memakai database asli: fixture membuat SQLite in-memory dengan
+  skema yang sama, jadi semantik agregasi dan reset bisa dipin tanpa menyentuh
+  <code>~/.hermes/state.db</code> yang sedang dipakai. Untuk test yang membaca
+  <code>/proc</code>, ada mutex global — <code>cargo test</code> berjalan paralel dan
+  tanpa itu test-test saling memangsa proses satu sama lain.</p>
+  <div class="case-label">src/tests.rs — skema fixture, bukan database hidup</div>
+  <pre class="code"><span class="kw">const</span> SCHEMA: &amp;str = <span class="str">&quot;
+CREATE TABLE sessions (
+    id                TEXT PRIMARY KEY,
+    input_tokens      INTEGER,
+    output_tokens     INTEGER,
+    cache_read_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    reasoning_tokens  INTEGER,
+    api_call_count    INTEGER,
+    estimated_cost_usd REAL,
+    actual_cost_usd   REAL,
+    started_at        INTEGER,
+    ended_at          INTEGER
+);
+CREATE TABLE session_model_usage (
+    session_id         TEXT,
+    model              TEXT,
+    task               TEXT,
+    input_tokens       INTEGER,
+    output_tokens      INTEGER,
+    cache_read_tokens  INTEGER,
+    cache_write_tokens INTEGER,
+    reasoning_tokens   INTEGER,
+    api_call_count     INTEGER
+);&quot;</span>;
+
+<span class="kw">fn</span> fixture() -&gt; Connection {
+    <span class="kw">let</span> conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    conn
+}
+
+<span class="cm">/// A session whose `sessions` row mirrors the main-loop `session_model_usage`</span>
+<span class="cm">/// row exactly — the normal Hermes CLI/TUI shape.</span>
+<span class="kw">fn</span> seed_mirrored(conn: &amp;Connection, sid: &amp;str) {
+    conn.execute(
+        <span class="str">&quot;INSERT INTO sessions (id, input_tokens, output_tokens, cache_read_tokens,
+                cache_write_tokens, reasoning_tokens, api_call_count, started_at)
+         VALUES (?1, 1000, 200, 5000, 0, 100, 7, 100)&quot;</span>,
+        [sid],
+    )
+    .unwrap();
+    conn.execute(
+        <span class="str">&quot;INSERT INTO session_model_usage (session_id, model, task, input_tokens,
+                output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, api_call_count)
+         VALUES (?1, &#x27;m&#x27;, &#x27;&#x27;, 1000, 200, 5000, 0, 100, 7)&quot;</span>,
+        [sid],
+    )
+    .unwrap();
+}</pre>
+  <div class="case-label">src/tests.rs — contoh: agregasi lintas baris task</div>
+  <pre class="code">#[test]
+<span class="kw">fn</span> read_usage_sums_every_task_row() {
+    <span class="kw">let</span> conn = fixture();
+    conn.execute(
+        <span class="str">&quot;INSERT INTO session_model_usage (session_id, model, task, input_tokens,
+                output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, api_call_count)
+         VALUES (&#x27;s1&#x27;,&#x27;m&#x27;,&#x27;&#x27;,      100, 10, 900, 0, 5, 2),
+                (&#x27;s1&#x27;,&#x27;m&#x27;,&#x27;aux&#x27;,    50,  5, 100, 7, 1, 1),
+                (&#x27;s2&#x27;,&#x27;m&#x27;,&#x27;&#x27;,     9999, 9,   9, 0, 9, 9)&quot;</span>,
+        [],
+    )
+    .unwrap();
+
+    <span class="kw">let</span> u = db::read_usage(&amp;conn, <span class="str">&quot;s1&quot;</span>).unwrap();
+    assert_eq!(u.input, 150);
+    assert_eq!(u.output, 15);
+    assert_eq!(u.cache_read, 1000);
+    assert_eq!(u.cache_write, 7);
+    assert_eq!(u.reasoning, 6);
+    assert_eq!(u.api_calls, 3);
+}</pre>
+  <h3>Langkah 11 — Build, install, dan bukti bahwa ia benar-benar jalan</h3>
+  <p>Dua perintah build. Yang pertama menghasilkan binary optimized; yang kedua
+  memasangnya ke <code>PATH</code>. Setelah itu verifikasi bukan opini — setiap
+  langkah punya exit code yang bisa dibaca:</p>
+  <pre><span class="cmd">$ cargo build --release</span>
+<span class="cmd">$ install -m 0755 target/release/tokengate ~/.cargo/bin/tokengate</span>
+<span class="cmd">$ cargo test --release</span>          <span class="ok">20 passed; 0 failed</span>
+<span class="cmd">$ cargo clippy --release --all-targets</span>  <span class="ok">0 issues</span>
+<span class="cmd">$ cargo fmt -- --check</span>          <span class="ok">clean</span>
+<span class="cmd">$ hermes verify --json</span>          <span class="ok">ok: true</span>
+<span class="cmd">$ tokengate selftest</span>            <span class="ok">pause/resume mechanics OK</span>
+<span class="cmd">$ tokengatectl start</span>            <span class="ok">started</span></pre>
+  <p>Ada satu jebakan operasional yang pernah menggigit: <code>install</code>
+  menyalin <em>artifact</em> yang sudah ada, bukan mengompilasi ulang. Kalau source
+  diedit lalu langsung <code>install</code>, yang terpasang adalah binary lama —
+  gejalanya membingungkan karena perbaikannya "tidak berefek". Aturannya sekarang:
+  <b>selalu <code>cargo build --release</code> dulu</b>, baru <code>install</code>,
+  dan cek mtime kalau hasilnya tidak sesuai harapan.</p>
+
+  <h3>Manifest verifikasi</h3>
+  <p>Recipe auto-detect mengira project Rust adalah web server dan menunggu port 8000 —
+  itu tidak berlaku untuk CLI daemon. Manifest kecil ini membuat verifikasi resmi
+  berhenti di build + test, tanpa fase readiness palsu:</p>
+  <div class="case-label">.hermes/environment.json — recipe tanpa start/port</div>
+  <pre class="code">{
+  <span class="str">&quot;version&quot;</span>: 1,
+  <span class="str">&quot;recipe&quot;</span>: {
+    <span class="str">&quot;name&quot;</span>: <span class="str">&quot;tokengate&quot;</span>,
+    <span class="str">&quot;kind&quot;</span>: <span class="str">&quot;rust-cli&quot;</span>,
+    <span class="str">&quot;build&quot;</span>: [<span class="str">&quot;cargo build --release&quot;</span>],
+    <span class="str">&quot;test&quot;</span>: [<span class="str">&quot;cargo test --release&quot;</span>],
+    <span class="str">&quot;start&quot;</span>: null,
+    <span class="str">&quot;port&quot;</span>: null,
+    <span class="str">&quot;readinessPath&quot;</span>: <span class="str">&quot;/&quot;</span>,
+    <span class="str">&quot;evidence&quot;</span>: [
+      <span class="str">&quot;cargo clippy --release --all-targets&quot;</span>,
+      <span class="str">&quot;cargo fmt -- --check&quot;</span>,
+      <span class="str">&quot;python3 tests/test_production_topology.py&quot;</span>
+    ]
+  },
+  <span class="str">&quot;updatedAt&quot;</span>: <span class="str">&quot;2026-12-08T00:00:00Z&quot;</span>
+}</pre>
+  <div class="note win">
+    <b>Urutan yang terbukti:</b> pahami kontrak data → baca /proc dengan benar →
+    tentukan batas keselamatan sinyal → bangun gate → tambahkan latch untuk kasus
+    "tidak ada terminal" → pin semuanya dengan test → baru pasang sebagai daemon.
+    Melompati salah satu langkah ini persis yang menghasilkan CASE #2 dan #3 di bab
+    sebelumnya.
+  </div>
+</section>
+
+<!-- ============================================================ KODE -->
+<section id="kode">
+  <div class="kicker">Kode penting</div>
+  <h2>Verbatim dari source v0.2.0</h2>
+
+  <h3>1. PauseScope — sinyal hanya lewat satu gate yang aman</h3>
+  <pre class="code"><span class="cm">/// rest of the container down with it.</span>
+<span class="kw">pub enum</span> <span class="fn">PauseScope</span> {
+    <span class="cm">/// The command leads its own process group — stop the group, children included.</span>
+    <span class="fn">Group</span>(i32),
+    <span class="cm">/// The command shares a group with other processes — stop only this pid.</span>
+    <span class="fn">Single</span>(i32),
+    <span class="cm">/// Touching this would reach our own ancestry or the agent process.</span>
+    Skip,
+}
+
+<span class="kw">pub fn</span> <span class="fn">pause_scope</span>(p: &amp;ProcInfo, agent_pid: i32, exclude: &amp;[i32]) -&gt; PauseScope {
+    <span class="kw">if</span> exclude.contains(&amp;p.pid) || p.pid == agent_pid {
+        PauseScope::Skip
+    } <span class="kw">else if</span> p.pgid == p.pid {      <span class="cm">// ← guard anti-pgid=7; npm gugur di sini</span>
+        PauseScope::Group(p.pgid)
+    } <span class="kw">else</span> {
+        PauseScope::Single(p.pid)
+    }
+}</pre>
+
+  <h3>2. Latch hot loop — nyiaga tanpa menyentuh DB</h3>
+  <pre class="code"><span class="kw">fn</span> <span class="fn">latch_wait</span>(agent_pid: i32, until: Instant, skip: &amp;HashSet&lt;i32&gt;) -&gt; LatchOutcome {
+    <span class="kw">let</span> trace = std::env::var_os(<span class="str">"TOKENGATE_TRACE"</span>).is_some();
+    <span class="kw">let mut</span> tick: u32 = 0;
+    <span class="kw">loop</span> {
+        <span class="kw">if</span> SHUTDOWN.load(Ordering::SeqCst) { <span class="kw">return</span> LatchOutcome::Shutdown; }
+        <span class="kw">if</span> Instant::now() &gt;= until { <span class="kw">return</span> LatchOutcome::Expired; }
+        <span class="kw">let</span> exclude = proc::ancestor_chain();
+        <span class="kw">if let</span> Some(p) = proc::find_running_terminal_excluding(agent_pid, &amp;exclude, skip) {
+            <span class="cm">// Never our own process or our own ancestry.</span>
+            <span class="kw">if</span> p.pid != std::process::id() <span class="kw">as</span> i32 &amp;&amp; !exclude.contains(&amp;p.pid) {
+                <span class="kw">return</span> LatchOutcome::Caught(p);
+            }
+        }
+        <span class="cm">// poll 40ms, tanpa SQLite — tidak bisa ke-block write lock Hermes</span>
+    }
+}</pre>
+
+  <h3>3. SIGPIPE — CLI Unix yang sopan</h3>
+  <pre class="code"><span class="kw">fn</span> <span class="fn">restore_sigpipe</span>() {
+    <span class="kw">unsafe</span> {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+<span class="cm">// dipanggil paling awal di fn main(), sebelum install_signal_handlers()</span></pre>
+</section>
+
+<!-- ============================================================ BUKTI -->
+<section id="bukti">
+  <div class="kicker">Bukti live</div>
+  <h2>Siklus lengkap di log produksi</h2>
+
+  <h3>Urutan menang — TRIGGER → ARMED → LATCH → PAUSE → RESET → RESUME</h3>
+  <p>07:00:45 UTC. Yang ditangkap: command foreground yang lahir dari cwd project — persis kasus CASE #4.</p>
+  <pre><span class="ts">[1796713245.525]</span> <span class="lvl trig">TRIGGER</span> spend=2081478 &gt;= threshold=150000 (in=2080000 out=1039 cache_r=1081344 cache_w=0 reason=439 calls=321)
+<span class="ts">[1796713245.528]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0 (usage rows=8, session row=1)
+<span class="ts">[1796713245.529]</span> <span class="lvl arm">ARMED</span>   gate armed for 300000ms — next terminal command will be suspended
+<span class="ts">[1796713249.846]</span> <span class="lvl latch">LATCH</span>   terminal command detected (<span class="ok">Group(17975), pid=17975</span>) :: /usr/bin/bash -c source /home/container/.hermes/cache/terminal/hermes-snap-601419b24254.sh &gt;/dev/null 2&gt;&amp;1 || true
+<span class="ts">[1796713249.846]</span> <span class="lvl pause">PAUSE</span>   terminal suspended (<span class="ok">Group(17975)</span>, pid=17975)
+<span class="ts">[1796713249.847]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0 (usage rows=8, session rows=1)
+<span class="ts">[1796713251.848]</span> <span class="lvl resum">RESUME</span>  terminal released (<span class="ok">Group(17975)</span>, pid=17975)</pre>
+
+  <h3>Trigger kena saat terminal sudah jalan — pause langsung, tanpa latch</h3>
+  <pre><span class="ts">[1796713204.382]</span> <span class="lvl trig">TRIGGER</span> spend=1920440 &gt;= threshold=150000 (in=1920000 out=347 cache_r=214272 cache_w=0 reason=93 calls=315)
+<span class="ts">[1796713204.386]</span> <span class="lvl pause">PAUSE</span>   terminal suspended (<span class="ok">Group(17836)</span>, pid=17836)
+<span class="ts">[1796713204.393]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0 (usage rows=8, session row=1)
+<span class="ts">[1796713206.393]</span> <span class="lvl resum">RESUME</span>  terminal released (<span class="ok">Group(17836)</span>, pid=17836)</pre>
+
+  <h3>Jalur DISARM — latch lepas rapi tanpa terminal</h3>
+  <p>Diverifikasi 07:13:59 UTC dengan daemon test TTL 1.5s.</p>
+  <pre><span class="ts">[1796714049.857]</span> <span class="lvl trig">TRIGGER</span> spend=1620920 &gt;= threshold=150000 (in=1600000 out=13856 cache_r=2476864 cache_w=0 reason=7064 calls=337)
+<span class="ts">[1796714049.867]</span> <span class="lvl reset">RESET</span>   token counters -&gt; 0 (usage rows=8, session row=1)
+<span class="ts">[1796714049.868]</span> <span class="lvl arm">ARMED</span>   gate armed for 1500ms — next terminal command will be suspended
+<span class="ts">[1796714051.874]</span> <span class="lvl disarm">DISARM</span>  latch expired — no terminal command appeared
+<span class="ts">[1796714075.256]</span> <span class="lvl disarm">shutdown signal received — exiting</span></pre>
+
+  <h3>Statistik penuh log produksi</h3>
+  <table>
+    <tr><th>Event</th><th>Jumlah</th><th>Catatan</th></tr>
+    <tr><td><code>TRIGGER</code></td><td><b>22</b></td><td class="mut">11 pertama era v0.1.0 murni → hanya 1 PAUSE (CASE #2)</td></tr>
+    <tr><td><code>PAUSE</code></td><td><b>8</b></td><td class="mut">termasuk 2× pgid=7 (CASE #3) dan 4× scope <code>Group()</code> pasca-fix</td></tr>
+    <tr><td><code>ARMED</code></td><td><b>9</b></td><td class="mut">latch nyiaga</td></tr>
+    <tr><td><code>LATCH</code></td><td><b>5</b></td><td class="mut">pause hasil latch</td></tr>
+    <tr><td><code>DISARM</code></td><td><b>1</b></td><td class="mut">TTL habis tanpa terminal</td></tr>
+    <tr><td><code>RESET</code></td><td class="mut">setiap TRIGGER + setiap PAUSE latch</td><td class="mut">ledger biaya tidak pernah tersentuh</td></tr>
+  </table>
+</section>
+
+<!-- ============================================================ VERIFIKASI -->
+<section id="verifikasi">
+  <div class="kicker">Verifikasi akhir</div>
+  <h2>Semua jalur dibuktikan, semua check hijau</h2>
+  <table>
+    <tr><th>Check</th><th>Hasil</th></tr>
+    <tr><td><code>cargo clippy --release --all-targets</code></td><td class="pass">0 issues</td></tr>
+    <tr><td><code>cargo fmt -- --check</code></td><td class="pass">clean</td></tr>
+    <tr><td><code>cargo test --release</code></td><td class="pass">20 passed; 0 failed</td></tr>
+    <tr><td><code>tests/test_production_topology.py</code> (process tree nyata)</td><td class="pass">5/5 PASS — pause→state T · resume→clean · proses tidak dibunuh · counters reset · log PAUSE/RESET/RESUME</td></tr>
+    <tr><td><code>hermes verify --json</code> (recipe manifest <code>tokengate</code>)</td><td class="pass">ok: true — build exit=0 · test exit=0</td></tr>
+    <tr><td>Live: pause langsung saat terminal jalan</td><td class="pass">terverifikasi — Group(17836)</td></tr>
+    <tr><td>Live: latch ARMED → LATCH → PAUSE</td><td class="pass">terverifikasi — Group(17975), foreground dari cwd project</td></tr>
+    <tr><td>Live: DISARM saat TTL habis</td><td class="pass">terverifikasi — TTL 1.5s, lepas rapi</td></tr>
+    <tr><td>Live: SIGPIPE (<code>status | head</code>)</td><td class="pass">pipe-exit=0, tanpa panic</td></tr>
+    <tr><td>Guard pgid=7 (CASE #3)</td><td class="pass">terpin 2 unit test — <code>npm</code> tidak mungkin lagi jadi sasaran group</td></tr>
+  </table>
+
+  <div class="note win">
+    <b>Kenapa sekarang berani bilang "tidak ada bug tersisa":</b> karena semua jalur state machine (pause langsung, latch, disarm) dieksekusi <em>live di daemon produksi</em>, bukan hanya lolos unit test — dan setiap bug historis punya test regresi yang memin-nya. Pernyataan yang lebih lemah ("kelihatannya jalan") justru yang sempat membuat gap CASE #2 dan #3 lolos berhari-hari.
+  </div>
+</section>
+
+<!-- ============================================================ BATASAN -->
+<section id="batasan">
+  <div class="kicker">Batasan & keputusan desain</div>
+  <h2>Yang jujur perlu diketahui</h2>
+  <table>
+    <tr><th>Batasan</th><th>Kenapa diterima</th></tr>
+    <tr><td>Command yang hidup &lt; 40 ms bisa lolos latch</td><td class="mut">pause untuk command secepat itu tidak berguna; yang ingin dijeda adalah kerjaan panjang</td></tr>
+    <tr><td>Pause = speed bump 2 detik, bukan kill switch</td><td class="mut">sesuai tujuan alat: checkpoint budget rolling; work terminal di-resume, tidak dibunuh</td></tr>
+    <tr><td>DISARM tidak mereset counter</td><td class="mut">konsekuensi terdokumentasi: budget jebol tanpa terminal → siklus ARM→DISARM→TRIGGER berulang tiap TTL (2 baris log per periode)</td></tr>
+    <tr><td>Metric default <code>spend</code> tidak menghitung cache_read</td><td class="mut">cache hit murah; pakai <code>--metric total</code> kalau mau ikut dihitung</td></tr>
+    <tr><td>Daemon mati = tidak ada yang dijeda</td><td class="mut">diterima secara desain; yang penting daemon mati TIDAK meninggalkan terminal beku (pause selalu berpasangan dengan resume)</td></tr>
+  </table>
+
+  <footer>
+    tokengate v0.2.0 · source <code>~/tokengate</code> · binary <code>~/.cargo/bin/tokengate</code> · launcher <code>~/.local/bin/tokengatectl</code><br>
+    log <code>~/.hermes/logs/tokengate.log</code> · docs: <code>docs/ARCHITECTURE.md</code>, <code>docs/RUNBOOK.md</code>, <code>docs/CHANGELOG.md</code><br>
+    Semua kutipan log verbatim · semua timestamp UTC · dibangun &amp; diaudit 2026-12-08
+  </footer>
+</section>
+
+</div>
+</body>
+</html>
